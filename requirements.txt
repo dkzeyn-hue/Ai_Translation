@@ -1,3 +1,4 @@
 telethon
 google-genai
+groq
 aiohttp
