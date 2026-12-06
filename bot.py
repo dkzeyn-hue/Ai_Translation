@@ -1,5 +1,4 @@
 import os
-import re
 import json
 import math
 import time
@@ -19,7 +18,7 @@ BOT_TOKEN = os.environ["BOT_TOKEN"]
 GEMINI_API_KEY = os.environ["GEMINI_API_KEY"]
 GROQ_API_KEY = os.environ["GROQ_API_KEY"]
 
-GEMINI_MODEL = "gemini-3.8-flash"
+FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"]
 WHISPER_MODEL = "whisper-large-v3"
 CHUNK_SECONDS = 600  # 10 minutes
 
@@ -172,15 +171,30 @@ Translate every line into natural, accurate, conversational Burmese (Myanmar Uni
         if uploaded_file.state.name != "ACTIVE":
             raise RuntimeError(f"Gemini file processing failed: {uploaded_file.state.name}")
 
-        response = ai_client.models.generate_content(
-            model=GEMINI_MODEL,
-            contents=[uploaded_file, prompt],
-            config=types.GenerateContentConfig(
-                temperature=0.2,
-                response_mime_type="application/json",
-            ),
-        )
-        data = json.loads(response.text)
+        last_err = None
+        data = None
+        for model_name in FALLBACK_MODELS:
+            for _ in range(2):
+                try:
+                    response = ai_client.models.generate_content(
+                        model=model_name,
+                        contents=[uploaded_file, prompt],
+                        config=types.GenerateContentConfig(
+                            temperature=0.2,
+                            response_mime_type="application/json",
+                        ),
+                    )
+                    data = json.loads(response.text)
+                    break
+                except Exception as e:
+                    last_err = e
+                    time.sleep(4)
+            if data is not None:
+                break
+
+        if data is None:
+            raise last_err
+
         mm_map = {item["id"]: item["mm"].strip() for item in data.get("translations", []) if "id" in item and "mm" in item}
     finally:
         try:
@@ -225,7 +239,7 @@ async def cmd_start(event):
     await event.reply(
         "Video တစ်ခု ပို့ပေးပါ။\n"
         "1. Whisper AI ဖြင့် အသံစ/အသံရပ် Timing အတိအကျ ဖမ်းပေးပါမယ်။\n"
-        "2. Gemini 3.8 Flash ဖြင့် Video ကို ကြည့်ပြီး မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပေးပါမယ်။"
+        "2. Gemini AI ဖြင့် Video ကို ကြည့်ပြီး မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပေးပါမယ်။"
     )
 
 
@@ -329,7 +343,7 @@ async def handle_mode_choice(event):
 
 async def start_web_server():
     app = web.Application()
-    app.router.add_get("/", lambda request: web.Response(text="Subtitle SRT Bot (Whisper + Gemini 3.8) is running!"))
+    app.router.add_get("/", lambda request: web.Response(text="Subtitle SRT Bot (Whisper + Gemini Fallback) is running!"))
     runner = web.AppRunner(app)
     await runner.setup()
     port = int(os.environ.get("PORT", 10000))
@@ -340,7 +354,7 @@ async def start_web_server():
 async def main():
     await start_web_server()
     await bot.start(bot_token=BOT_TOKEN)
-    print("Subtitle SRT Bot (Whisper + Gemini 3.8) စတင်အလုပ်လုပ်နေပါပြီ...")
+    print("Subtitle SRT Bot စတင်အလုပ်လုပ်နေပါပြီ...")
     await bot.run_until_disconnected()
 
 
